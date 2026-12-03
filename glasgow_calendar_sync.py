@@ -4,6 +4,18 @@ from typing import Any
 
 import pandas as pd
 
+from glasgow_core import collection_type_names, colour_names
+
+
+GOOGLE_EVENT_COLOR_IDS = {
+    "General Waste": "10",
+    "Paper, Card & Cardboard": "9",
+    "Plastics, Cans & Cartons": "8",
+    "Food Waste": "6",
+    "Organic Waste": "6",
+    "Glass": "3",
+}
+
 
 @dataclass(frozen=True)
 class SyncSummary:
@@ -11,6 +23,13 @@ class SyncSummary:
     deleted_holiday_events: int
     checked_bin_events: bool
     checked_holiday_events: bool
+
+
+@dataclass(frozen=True)
+class BinEventAddSummary:
+    added: int
+    already_present: int
+    recolored: int
 
 
 def _as_date(value: Any) -> date:
@@ -54,6 +73,106 @@ def _list_items(resource: Any, **params: Any) -> list[dict[str, Any]]:
         page_token = response.get("nextPageToken")
         if not page_token:
             return items
+
+
+def bin_event_color_id(collections: str) -> str | None:
+    collection_types = collection_type_names(collections)
+    if not collection_types:
+        return None
+    return GOOGLE_EVENT_COLOR_IDS.get(collection_types[0])
+
+
+def build_bin_collection_event(
+    collection_date: date,
+    collections: str,
+    uprn: str,
+    address: str,
+) -> dict[str, Any]:
+    event = {
+        "summary": f"Bin collection — {collections}",
+        "description": f"Bins due: {colour_names(collections)}\nAddress: {address}",
+        "start": {"date": collection_date.isoformat()},
+        "end": {"date": (collection_date + timedelta(days=1)).isoformat()},
+        "reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": 720}]},
+        "extendedProperties": {"private": {
+            "glasgowBinCollection": "true",
+            "collectionDate": collection_date.isoformat(),
+            "uprn": str(uprn),
+        }},
+    }
+    color_id = bin_event_color_id(collections)
+    if color_id:
+        event["colorId"] = color_id
+    return event
+
+
+def add_bin_collection_events(
+    service: Any,
+    calendar_id: str,
+    calendar: Any,
+    uprn: str,
+    address: str,
+    today: date | None = None,
+) -> BinEventAddSummary:
+    today = today or date.today()
+    existing_events = _list_items(
+        service.events(),
+        calendarId=calendar_id,
+        privateExtendedProperty=f"uprn={uprn}",
+        maxResults=2500,
+    )
+    existing_by_date = {}
+    for event in existing_events:
+        private = (event.get("extendedProperties") or {}).get("private") or {}
+        collection_date = private.get("collectionDate")
+        if (
+            private.get("glasgowBinCollection") == "true"
+            and private.get("uprn") == str(uprn)
+            and collection_date
+        ):
+            existing_by_date.setdefault(collection_date, []).append(event)
+
+    added = 0
+    already_present = 0
+    recolored = 0
+    for row in calendar.itertuples(index=False):
+        collection_date = _as_date(row.date)
+        if collection_date < today:
+            continue
+        collection_date_text = collection_date.isoformat()
+        existing_for_date = existing_by_date.get(collection_date_text, [])
+        if existing_for_date:
+            already_present += 1
+            color_id = bin_event_color_id(str(row.collections))
+            if color_id:
+                for event in existing_for_date:
+                    if event.get("colorId") == color_id or not event.get("id"):
+                        continue
+                    service.events().patch(
+                        calendarId=calendar_id,
+                        eventId=event["id"],
+                        body={"colorId": color_id},
+                    ).execute()
+                    recolored += 1
+            continue
+
+        created = service.events().insert(
+            calendarId=calendar_id,
+            body=build_bin_collection_event(
+                collection_date,
+                str(row.collections),
+                str(uprn),
+                address,
+            ),
+        ).execute()
+        existing_by_date[collection_date_text] = [created]
+        added += 1
+
+    return BinEventAddSummary(
+        added=added,
+        already_present=already_present,
+        recolored=recolored,
+    )
 
 
 def remove_stale_events(
