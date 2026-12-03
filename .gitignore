@@ -7,6 +7,9 @@ venv/
 # Streamlit
 .streamlit/secrets.toml
 
+# Google OAuth client configuration
+client_secret*.json
+
 # Local environment
 .env
 
