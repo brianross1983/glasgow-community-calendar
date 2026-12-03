@@ -22,6 +22,7 @@ class SyncSummary:
     deleted_bin_events: int
     deleted_holiday_events: int
     updated_bin_event_names: int
+    updated_bin_event_colors: int
     checked_bin_events: bool
     checked_holiday_events: bool
 
@@ -84,7 +85,7 @@ def _list_items(resource: Any, **params: Any) -> list[dict[str, Any]]:
 
 
 def bin_event_color_id(collections: str) -> str | None:
-    collection_types = collection_type_names(collections)
+    collection_types = collection_type_names(collections, prioritize_non_brown=True)
     if not collection_types:
         return None
     return GOOGLE_EVENT_COLOR_IDS.get(collection_types[0])
@@ -94,8 +95,16 @@ def bin_event_summary(collections: str) -> str:
     return f"Bin collection — {colour_names(collections)}"
 
 
-def _legacy_bin_event_summary(collections: str) -> str:
-    return f"Bin collection — {collections}"
+def _legacy_bin_event_summaries(collections: str) -> tuple[str, ...]:
+    expected_summary = bin_event_summary(collections)
+    return tuple(
+        summary
+        for summary in (
+            f"Bin collection — {collections}",
+            f"Bin collection — {colour_names(collections, prioritize_non_brown=False)}",
+        )
+        if summary != expected_summary
+    )
 
 
 def build_bin_collection_event(
@@ -168,7 +177,7 @@ def add_bin_collection_events(
                     continue
                 patch_body = {}
                 should_recolor = color_id is not None and event.get("colorId") != color_id
-                should_rename = event.get("summary") == _legacy_bin_event_summary(collections)
+                should_rename = event.get("summary") in _legacy_bin_event_summaries(collections)
                 if should_recolor:
                     patch_body["colorId"] = color_id
                 if should_rename:
@@ -315,7 +324,7 @@ def remove_stale_events(
     ]
 
     deletions = []
-    renames = []
+    updates = []
     for calendar_id in writable_calendar_ids:
         if checked_bin_events:
             bin_events = _list_items(
@@ -349,11 +358,23 @@ def remove_stale_events(
                 ):
                     if event.get("id"):
                         deletions.append((calendar_id, event["id"], "bin"))
-                elif event.get("summary") != expected_summary:
-                    if event.get("id") and event.get("summary") == _legacy_bin_event_summary(collections):
-                        renames.append((calendar_id, event["id"], expected_summary))
-                    elif event.get("id"):
+                    continue
+
+                current_summary = event.get("summary")
+                legacy_summaries = _legacy_bin_event_summaries(collections)
+                if current_summary != expected_summary and current_summary not in legacy_summaries:
+                    if event.get("id"):
                         deletions.append((calendar_id, event["id"], "bin"))
+                    continue
+
+                update_body = {}
+                if current_summary != expected_summary:
+                    update_body["summary"] = expected_summary
+                color_id = bin_event_color_id(collections)
+                if color_id and event.get("colorId") != color_id:
+                    update_body["colorId"] = color_id
+                if update_body and event.get("id"):
+                    updates.append((calendar_id, event["id"], update_body))
 
         if checked_holiday_events:
             holiday_events = _list_items(
@@ -393,13 +414,17 @@ def remove_stale_events(
                         deletions.append((calendar_id, event["id"], "holiday"))
 
     updated_bin_event_names = 0
-    for calendar_id, event_id, summary in renames:
+    updated_bin_event_colors = 0
+    for calendar_id, event_id, update_body in updates:
         service.events().patch(
             calendarId=calendar_id,
             eventId=event_id,
-            body={"summary": summary},
+            body=update_body,
         ).execute()
-        updated_bin_event_names += 1
+        if "summary" in update_body:
+            updated_bin_event_names += 1
+        if "colorId" in update_body:
+            updated_bin_event_colors += 1
 
     deleted_bin_events = 0
     deleted_holiday_events = 0
@@ -414,6 +439,7 @@ def remove_stale_events(
         deleted_bin_events=deleted_bin_events,
         deleted_holiday_events=deleted_holiday_events,
         updated_bin_event_names=updated_bin_event_names,
+        updated_bin_event_colors=updated_bin_event_colors,
         checked_bin_events=checked_bin_events,
         checked_holiday_events=checked_holiday_events,
     )

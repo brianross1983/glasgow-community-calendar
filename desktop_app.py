@@ -306,6 +306,8 @@ class MainWindow(QMainWindow):
             actions.append(f"{summary.deleted_bin_events} stale bin event(s) removed")
         if summary.updated_bin_event_names:
             actions.append(f"{summary.updated_bin_event_names} bin event name(s) updated")
+        if summary.updated_bin_event_colors:
+            actions.append(f"{summary.updated_bin_event_colors} bin event colour(s) updated")
         if summary.checked_holiday_events:
             actions.append(f"{summary.deleted_holiday_events} stale holiday event(s) removed")
         if actions:

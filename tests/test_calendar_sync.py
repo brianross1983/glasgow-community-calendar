@@ -206,6 +206,20 @@ class CalendarSyncTests(unittest.TestCase):
             "Bin collection — Grey - Plastics, Cans & Cartons, Blue - Paper, Card & Cardboard",
         )
 
+    def test_non_brown_bin_takes_precedence_over_brown_bin(self):
+        event = build_bin_collection_event(
+            date(2026, 12, 17),
+            "Organic Waste, General Waste",
+            "123",
+            "214 Example Street",
+        )
+
+        self.assertEqual(event["colorId"], "10")
+        self.assertEqual(
+            event["summary"],
+            "Bin collection — Green - General Waste, Brown - Organic Waste",
+        )
+
     def test_bulk_adds_upcoming_holidays_and_skips_existing_app_events(self):
         existing = holiday_event(
             "holiday-existing",
@@ -284,6 +298,12 @@ class CalendarSyncTests(unittest.TestCase):
             holiday_event("holiday-past", "2026-10-12", "2026-10-20", "Autumn break"),
             holiday_event("holiday-invalid-ongoing", "2026-04-05", "2027-04-17", "Spring Break"),
             holiday_event("holiday-valid-ongoing", "2026-11-30", "2026-12-06", "Winter break"),
+            bin_event(
+                "bin-brown-priority",
+                "2026-12-24",
+                "123",
+                "Bin collection — Brown - Organic Waste, Green - General Waste",
+            ),
         ]
         service = FakeService(
             calendars,
@@ -293,6 +313,7 @@ class CalendarSyncTests(unittest.TestCase):
         )
         calendar = pd.DataFrame([
             {"date": date(2026, 12, 10), "collections": "Organic Waste"},
+            {"date": date(2026, 12, 24), "collections": "Organic Waste, General Waste"},
         ])
         holidays = pd.DataFrame([
             {"start": date(2027, 1, 4), "end": date(2027, 1, 6), "title": "Winter break"},
@@ -310,7 +331,8 @@ class CalendarSyncTests(unittest.TestCase):
 
         self.assertEqual(summary.deleted_bin_events, 2)
         self.assertEqual(summary.deleted_holiday_events, 3)
-        self.assertEqual(summary.updated_bin_event_names, 1)
+        self.assertEqual(summary.updated_bin_event_names, 2)
+        self.assertEqual(summary.updated_bin_event_colors, 2)
         self.assertEqual(
             set(service.events().deleted),
             {
@@ -326,6 +348,14 @@ class CalendarSyncTests(unittest.TestCase):
             next(event for event in service.events().events["primary"] if event["id"] == "bin-valid")["summary"],
             "Bin collection — Brown - Organic Waste",
         )
+        brown_priority_event = next(
+            event for event in service.events().events["primary"] if event["id"] == "bin-brown-priority"
+        )
+        self.assertEqual(
+            brown_priority_event["summary"],
+            "Bin collection — Green - General Waste, Brown - Organic Waste",
+        )
+        self.assertEqual(brown_priority_event["colorId"], "10")
         self.assertIn("bin-past", [event["id"] for event in service.events().events["primary"]])
         self.assertIn("bin-next-year", [event["id"] for event in service.events().events["primary"]])
         self.assertIn("holiday-past", [event["id"] for event in service.events().events["primary"]])
@@ -353,6 +383,7 @@ class CalendarSyncTests(unittest.TestCase):
         self.assertFalse(summary.checked_bin_events)
         self.assertFalse(summary.checked_holiday_events)
         self.assertEqual(summary.updated_bin_event_names, 0)
+        self.assertEqual(summary.updated_bin_event_colors, 0)
         self.assertEqual(service.events().deleted, [])
         self.assertEqual(len(service.events().events["primary"]), 1)
 

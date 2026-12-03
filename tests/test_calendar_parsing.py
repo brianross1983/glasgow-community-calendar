@@ -97,6 +97,12 @@ class CalendarParsingTests(unittest.TestCase):
             "Grey - Plastics, Cans & Cartons",
         )
 
+    def test_colour_names_prioritizes_non_brown_bins(self):
+        self.assertEqual(
+            glasgow_core.colour_names("Organic Waste, General Waste"),
+            "Green - General Waste, Brown - Organic Waste",
+        )
+
     @patch("glasgow_core.requests.get", return_value=FakeHolidayResponse())
     def test_parses_school_break_ranges_without_assigning_an_extra_year(self, _get):
         holidays = glasgow_core.get_school_holidays()
