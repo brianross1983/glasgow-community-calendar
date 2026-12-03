@@ -1,13 +1,40 @@
-# Glasgow Bin Collections
+# Glasgow Community Calendar
 
-A Streamlit app that looks up Glasgow addresses and displays refuse and recycling collection dates from Glasgow City Council.
+A Streamlit app that looks up Glasgow refuse and recycling collection dates and Glasgow school term holiday dates, and can add them to Google Calendar.
 
 ## Run locally
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe -m streamlit run glasgow_bins.py
+.venv\Scripts\python.exe -m streamlit run glasgow_calendar_app.py
 ```
 
 Open <http://localhost:8501>.
+
+## Google Calendar setup
+
+1. In Google Cloud Console, enable the Google Calendar API and create an OAuth 2.0 web application credential.
+2. Add `http://localhost:8501/` as an authorised redirect URI for local use.
+3. Create `.streamlit/secrets.toml`:
+
+```toml
+GOOGLE_REDIRECT_URI = "http://localhost:8501/"
+
+[google_oauth]
+client_id = "YOUR_CLIENT_ID"
+client_secret = "YOUR_CLIENT_SECRET"
+auth_uri = "https://accounts.google.com/o/oauth2/auth"
+token_uri = "https://oauth2.googleapis.com/token"
+```
+
+The app can add a selected collection date to the primary personal calendar or to a writable shared calendar. Events include bin colours and waste types, and add a reminder 12 hours before collection.
+
+## School holidays
+
+The app retrieves Glasgow school term and holiday dates directly from the [Glasgow City Council school term dates page](https://www.glasgow.gov.uk/article/4276/School-Term-Dates). It can display upcoming holidays and add either a selected holiday or all upcoming holidays to:
+
+- the user's primary personal Google Calendar, or
+- a writable shared/family Google Calendar.
+
+School holiday events are all-day events, include the academic year and council source, and avoid duplicates using private calendar metadata.
