@@ -301,13 +301,15 @@ class MainWindow(QMainWindow):
         self.last_sync_fingerprint = self.pending_sync_fingerprint
         self.pending_sync_fingerprint = None
 
-        checked = []
+        actions = []
         if summary.checked_bin_events:
-            checked.append(f"{summary.deleted_bin_events} stale bin event(s)")
+            actions.append(f"{summary.deleted_bin_events} stale bin event(s) removed")
+        if summary.updated_bin_event_names:
+            actions.append(f"{summary.updated_bin_event_names} bin event name(s) updated")
         if summary.checked_holiday_events:
-            checked.append(f"{summary.deleted_holiday_events} stale holiday event(s)")
-        if checked:
-            self.status_message("Google Calendar sync complete: removed " + " and ".join(checked) + ".")
+            actions.append(f"{summary.deleted_holiday_events} stale holiday event(s) removed")
+        if actions:
+            self.status_message("Google Calendar sync complete: " + " and ".join(actions) + ".")
         else:
             self.status_message("Google Calendar cleanup skipped because no current schedules were available to compare.")
         self.sync_calendar_if_ready()
@@ -457,6 +459,7 @@ class MainWindow(QMainWindow):
             message = (
                 f"Added {result.added} collection event(s); "
                 f"skipped {result.already_present} already in the calendar; "
+                f"renamed {result.renamed} existing event(s); "
                 f"updated colours on {result.recolored} existing event(s)."
             )
             self.status_message(message)

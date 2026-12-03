@@ -232,7 +232,7 @@ def collection_type_names(collection_names: str) -> list[str]:
 
 def colour_names(collection_names: str) -> str:
     parts = collection_type_names(collection_names)
-    return ", ".join(f"{WASTE_COLOURS.get(name, ('Unknown', '#757575'))[0]} {name}" for name in parts)
+    return ", ".join(f"{WASTE_COLOURS.get(name, ('Unknown', '#757575'))[0]} - {name}" for name in parts)
 
 
 def parse_school_date(text: str, fallback_year: int | None = None) -> date | None:

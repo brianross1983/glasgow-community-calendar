@@ -346,7 +346,8 @@ if st.session_state.get("uprn"):
                                 st.success(
                                     f"Added {result.added} collection event(s) to {calendar_label}; "
                                     f"skipped {result.already_present} already there and updated "
-                                    f"{result.recolored} event colour(s)."
+                                    f"{result.recolored} event colour(s); renamed "
+                                    f"{result.renamed} existing event(s)."
                                 )
                             except Exception as exc:
                                 st.error(
@@ -410,13 +411,19 @@ if st.session_state.get("uprn"):
                             )
                         else:
                             st.session_state["_calendar_sync_fingerprint"] = fingerprint
-                            checked = []
+                            actions = []
                             if summary.checked_bin_events:
-                                checked.append(f"{summary.deleted_bin_events} stale bin event(s)")
+                                actions.append(f"{summary.deleted_bin_events} stale bin event(s) removed")
+                            if summary.updated_bin_event_names:
+                                actions.append(
+                                    f"{summary.updated_bin_event_names} bin event name(s) updated"
+                                )
                             if summary.checked_holiday_events:
-                                checked.append(f"{summary.deleted_holiday_events} stale holiday event(s)")
-                            if checked:
-                                st.info("Google Calendar sync complete: removed " + " and ".join(checked) + ".")
+                                actions.append(
+                                    f"{summary.deleted_holiday_events} stale holiday event(s) removed"
+                                )
+                            if actions:
+                                st.info("Google Calendar sync complete: " + " and ".join(actions) + ".")
                             else:
                                 st.caption(
                                     "Google Calendar cleanup skipped because no current schedules "

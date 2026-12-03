@@ -93,8 +93,8 @@ class CalendarParsingTests(unittest.TestCase):
             glasgow_core.colour_names(
                 "General Waste, Paper, Card & Cardboard, Plastics, Cans & Cartons"
             ),
-            "Green General Waste, Blue Paper, Card & Cardboard, "
-            "Grey Plastics, Cans & Cartons",
+            "Green - General Waste, Blue - Paper, Card & Cardboard, "
+            "Grey - Plastics, Cans & Cartons",
         )
 
     @patch("glasgow_core.requests.get", return_value=FakeHolidayResponse())
