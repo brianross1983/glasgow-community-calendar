@@ -4,7 +4,7 @@ from typing import Any
 
 import pandas as pd
 
-from glasgow_core import collection_type_names, colour_names
+from glasgow_core import SCHOOL_TERM_URL, collection_type_names, colour_names
 
 
 GOOGLE_EVENT_COLOR_IDS = {
@@ -30,6 +30,12 @@ class BinEventAddSummary:
     added: int
     already_present: int
     recolored: int
+
+
+@dataclass(frozen=True)
+class HolidayEventAddSummary:
+    added: int
+    already_present: int
 
 
 def _as_date(value: Any) -> date:
@@ -173,6 +179,75 @@ def add_bin_collection_events(
         already_present=already_present,
         recolored=recolored,
     )
+
+
+def build_school_holiday_event(
+    start: date,
+    end: date,
+    title: str,
+    term: str,
+) -> dict[str, Any]:
+    return {
+        "summary": f"School holiday — {title}",
+        "description": (
+            f"Glasgow school holiday: {title}\n"
+            f"Academic year: {term}\n"
+            f"Source: {SCHOOL_TERM_URL}"
+        ),
+        "start": {"date": start.isoformat()},
+        "end": {"date": (end + timedelta(days=1)).isoformat()},
+        "reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": 1440}]},
+        "extendedProperties": {"private": {
+            "glasgowSchoolHoliday": "true",
+            "holidayStart": start.isoformat(),
+            "holidayTitle": title,
+        }},
+    }
+
+
+def add_school_holiday_events(
+    service: Any,
+    calendar_id: str,
+    holidays: Any,
+    today: date | None = None,
+) -> HolidayEventAddSummary:
+    today = today or date.today()
+    existing_events = _list_items(
+        service.events(),
+        calendarId=calendar_id,
+        privateExtendedProperty="glasgowSchoolHoliday=true",
+        maxResults=2500,
+    )
+    existing_holidays = set()
+    for event in existing_events:
+        private = (event.get("extendedProperties") or {}).get("private") or {}
+        if private.get("glasgowSchoolHoliday") == "true":
+            start_text = private.get("holidayStart")
+            title = private.get("holidayTitle")
+            if start_text and title:
+                existing_holidays.add((start_text, title))
+
+    added = 0
+    already_present = 0
+    for row in holidays.itertuples(index=False):
+        start = _as_date(row.start)
+        end = _as_date(row.end)
+        if end < today:
+            continue
+        title = str(row.title)
+        holiday_key = (start.isoformat(), title)
+        if holiday_key in existing_holidays:
+            already_present += 1
+            continue
+
+        service.events().insert(
+            calendarId=calendar_id,
+            body=build_school_holiday_event(start, end, title, str(row.term)),
+        ).execute()
+        existing_holidays.add(holiday_key)
+        added += 1
+
+    return HolidayEventAddSummary(added=added, already_present=already_present)
 
 
 def remove_stale_events(
