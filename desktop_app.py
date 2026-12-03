@@ -21,6 +21,7 @@ from glasgow_core import (
     SCHOOL_TERM_URL, colour_names, get_calendar, get_school_holidays,
     lookup_addresses, select_address,
 )
+from glasgow_calendar_sync import remove_stale_events, schedule_fingerprint
 
 SCOPES = ["https://www.googleapis.com/auth/calendar"]
 APP_NAME = "Glasgow Community Calendar"
@@ -66,9 +67,14 @@ class MainWindow(QMainWindow):
         self.selected_address = None
         self.uprn = None
         self.calendar = None
+        self.calendar_year = None
+        self.all_holidays = None
         self.credentials = None
         self.service = None
         self.worker = None
+        self.calendar_sync_running = False
+        self.pending_sync_fingerprint = None
+        self.last_sync_fingerprint = None
 
         root = QWidget()
         layout = QVBoxLayout(root)
@@ -189,6 +195,7 @@ class MainWindow(QMainWindow):
     def address_selected_ready(self, uprn):
         self.uprn = uprn
         year = int(self.year_combo.currentText())
+        self.calendar_year = year
         self.status_message("Loading school holidays and collection schedule…")
         self.run_worker(
             lambda: (get_calendar(uprn, year), get_school_holidays()),
@@ -199,6 +206,7 @@ class MainWindow(QMainWindow):
     def schedules_ready(self, schedules):
         calendar, holidays = schedules
         self.calendar = calendar
+        self.all_holidays = holidays
         today = date.today()
         upcoming = calendar[calendar["date"] >= today].copy()
 
@@ -216,10 +224,66 @@ class MainWindow(QMainWindow):
             self.holiday_table.setItem(row, 1, QTableWidgetItem(record.title))
             self.holiday_table.setItem(row, 2, QTableWidgetItem(record.term))
         self.status_message(f"Loaded {len(upcoming)} collection(s) and {len(future_holidays)} holiday(s).")
+        self.sync_calendar_if_ready()
 
     def request_failed(self, message):
         QMessageBox.critical(self, APP_NAME, message)
         self.status_message(f"Error: {message}")
+
+    def calendar_sync_failed(self, message):
+        self.calendar_sync_running = False
+        self.pending_sync_fingerprint = None
+        self.request_failed(f"Google Calendar cleanup failed and may have partially completed: {message}")
+
+    def sync_calendar_if_ready(self):
+        if (
+            not self.service
+            or self.calendar is None
+            or self.all_holidays is None
+            or self.uprn is None
+            or self.calendar_year is None
+            or self.calendar_sync_running
+        ):
+            return
+
+        fingerprint = schedule_fingerprint(
+            self.uprn,
+            self.calendar_year,
+            self.calendar,
+            self.all_holidays,
+        )
+        if fingerprint == self.last_sync_fingerprint:
+            return
+
+        self.calendar_sync_running = True
+        self.pending_sync_fingerprint = fingerprint
+        self.status_message("Checking Google Calendar for stale app-managed events…")
+        self.run_worker(
+            remove_stale_events,
+            self.service,
+            str(self.uprn),
+            self.calendar_year,
+            self.calendar,
+            self.all_holidays,
+            on_success=self.calendar_sync_finished,
+            on_error=self.calendar_sync_failed,
+        )
+
+    def calendar_sync_finished(self, summary):
+        self.calendar_sync_running = False
+        self.last_sync_fingerprint = self.pending_sync_fingerprint
+        self.pending_sync_fingerprint = None
+
+        checked = []
+        if summary.checked_bin_events:
+            checked.append(f"{summary.deleted_bin_events} stale bin event(s)")
+        if summary.checked_holiday_events:
+            checked.append(f"{summary.deleted_holiday_events} stale holiday event(s)")
+        if checked:
+            self.status_message("Google Calendar sync complete: removed " + " and ".join(checked) + ".")
+        else:
+            self.status_message("Google Calendar cleanup skipped because no current schedules were available to compare.")
+        self.sync_calendar_if_ready()
 
     def connect_google(self):
         if os.path.exists(token_path()):
@@ -233,6 +297,7 @@ class MainWindow(QMainWindow):
                 self.service = build("calendar", "v3", credentials=credentials, cache_discovery=False)
                 self.connect_button.setText("Google Calendar connected")
                 self.status_message("Google Calendar connected.")
+                self.sync_calendar_if_ready()
                 return
             except Exception:
                 pass
@@ -261,6 +326,7 @@ class MainWindow(QMainWindow):
             self.service = build("calendar", "v3", credentials=credentials, cache_discovery=False)
             self.connect_button.setText("Google Calendar connected")
             self.status_message("Google Calendar connected.")
+            self.sync_calendar_if_ready()
         except Exception as exc:
             QMessageBox.critical(self, APP_NAME, f"Could not connect Google Calendar: {exc}")
 

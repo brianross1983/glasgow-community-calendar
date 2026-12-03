@@ -8,10 +8,17 @@ import requests
 import streamlit as st
 from bs4 import BeautifulSoup
 from google.auth.transport.requests import Request
+from google.auth.exceptions import GoogleAuthError
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
-from glasgow_core import lookup_addresses as _lookup_addresses, select_address as _select_address
+from googleapiclient.errors import HttpError
+from glasgow_core import (
+    get_calendar as _get_calendar,
+    lookup_addresses as _lookup_addresses,
+    select_address as _select_address,
+)
+from glasgow_calendar_sync import remove_stale_events, schedule_fingerprint
 
 BASE = "https://onlineservices.glasgow.gov.uk/forms/refuseandrecyclingcalendar/"
 SEARCH_URL = urljoin(BASE, "AddressSearch.aspx")
@@ -54,41 +61,7 @@ def select_address(query: str, event_target: str, page_targets: list[str] | None
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def get_calendar(uprn: str, year: int) -> pd.DataFrame:
-    url = urljoin(BASE, f"PrintCalendar.aspx?UPRN={uprn}&Year={year}")
-    response = requests.get(url, timeout=20)
-    response.raise_for_status()
-    soup = BeautifulSoup(response.text, "lxml")
-
-    footer = soup.select_one("#printFooter")
-    waste_types = {}
-    if footer:
-        for image in footer.select("img"):
-            waste_types.update({image.get("alt", ""): waste_types.get(image.get("alt", ""), 0)})
-
-    month_cells = soup.select("table table")
-    records = []
-    month_names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
-    for month_table in month_cells:
-        text = month_table.get_text(" ", strip=True)
-        month_name = next((name for name in month_names if text.startswith(name)), None)
-        if not month_name:
-            continue
-        month_number = pd.to_datetime(month_name + f" {year}", format="%B %Y").month
-        for row in month_table.find_all("tr"):
-            for cell in row.select("td.calendar-day"):
-                day_text = cell.find(string=lambda text: text and text.strip().isdigit())
-                if not day_text:
-                    continue
-                day = int(day_text.strip())
-                collection_types = []
-                for image in cell.select("img"):
-                    source = image.get("src", "")
-                    waste_name = WASTE_TYPES.get(source.rsplit("/", 1)[-1])
-                    if waste_name:
-                        collection_types.append(waste_name)
-                if collection_types:
-                    records.append({"date": date(year, month_number, day), "collections": ", ".join(collection_types)})
-    return pd.DataFrame(records).sort_values("date") if records else pd.DataFrame(columns=["date", "collections"])
+    return _get_calendar(uprn, year)
 
 
 def colour_names(collection_names: str) -> str:
@@ -305,6 +278,7 @@ if st.session_state.get("uprn"):
             st.divider()
             st.subheader("Add a collection to Google Calendar")
 
+            service = None
             credentials = get_google_credentials()
             if not credentials:
                 try:
@@ -404,6 +378,41 @@ if st.session_state.get("uprn"):
 
             try:
                 holidays = get_school_holidays()
+                if service is not None:
+                    fingerprint = schedule_fingerprint(
+                        st.session_state.uprn,
+                        year,
+                        calendar,
+                        holidays,
+                    )
+                    if st.session_state.get("_calendar_sync_fingerprint") != fingerprint:
+                        try:
+                            summary = remove_stale_events(
+                                service,
+                                str(st.session_state.uprn),
+                                year,
+                                calendar,
+                                holidays,
+                            )
+                        except (GoogleAuthError, HttpError, requests.RequestException) as exc:
+                            st.error(
+                                "Google Calendar cleanup failed and may have partially completed: "
+                                f"{exc}"
+                            )
+                        else:
+                            st.session_state["_calendar_sync_fingerprint"] = fingerprint
+                            checked = []
+                            if summary.checked_bin_events:
+                                checked.append(f"{summary.deleted_bin_events} stale bin event(s)")
+                            if summary.checked_holiday_events:
+                                checked.append(f"{summary.deleted_holiday_events} stale holiday event(s)")
+                            if checked:
+                                st.info("Google Calendar sync complete: removed " + " and ".join(checked) + ".")
+                            else:
+                                st.caption(
+                                    "Google Calendar cleanup skipped because no current schedules "
+                                    "were available to compare."
+                                )
                 future_holidays = holidays[holidays["end"] >= today].copy()
                 if future_holidays.empty:
                     st.info("No upcoming school holidays were found on the council website.")
