@@ -340,14 +340,21 @@ def remove_stale_events(
                 if not holiday_start_text or not holiday_title:
                     continue
                 try:
-                    holiday_start = date.fromisoformat(holiday_start_text)
+                    date.fromisoformat(holiday_start_text)
                 except ValueError:
-                    continue
-                if holiday_start < today:
                     continue
 
                 event_start = (event.get("start") or {}).get("date")
                 event_end = (event.get("end") or {}).get("date")
+                if not event_end:
+                    continue
+                try:
+                    event_end_date = date.fromisoformat(event_end)
+                except ValueError:
+                    continue
+                if event_end_date <= today:
+                    continue
+
                 holiday_key = (holiday_start_text, event_end, holiday_title)
                 if (
                     holiday_key not in valid_holidays
