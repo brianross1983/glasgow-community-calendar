@@ -199,7 +199,10 @@ def get_calendar(uprn: str, year: int) -> pd.DataFrame:
     return pd.DataFrame(records).sort_values("date") if records else pd.DataFrame(columns=["date", "collections"])
 
 
-def collection_type_names(collection_names: str) -> list[str]:
+def collection_type_names(
+    collection_names: str,
+    prioritize_non_brown: bool = False,
+) -> list[str]:
     names_by_length = sorted(WASTE_COLOURS, key=len, reverse=True)
     remaining = collection_names.strip()
     parts = []
@@ -227,11 +230,15 @@ def collection_type_names(collection_names: str) -> list[str]:
             parts.append(part.strip())
         if not separator:
             break
+    if prioritize_non_brown:
+        parts = [name for name in parts if WASTE_COLOURS.get(name, ("Unknown", ""))[0] != "Brown"] + [
+            name for name in parts if WASTE_COLOURS.get(name, ("Unknown", ""))[0] == "Brown"
+        ]
     return parts
 
 
-def colour_names(collection_names: str) -> str:
-    parts = collection_type_names(collection_names)
+def colour_names(collection_names: str, prioritize_non_brown: bool = True) -> str:
+    parts = collection_type_names(collection_names, prioritize_non_brown)
     return ", ".join(f"{WASTE_COLOURS.get(name, ('Unknown', '#757575'))[0]} - {name}" for name in parts)
 
 

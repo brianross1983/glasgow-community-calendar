@@ -32,7 +32,7 @@ The executable is created in `dist\GlasgowCommunityCalendar.exe`.
 
 When Google Calendar is connected, loading a schedule checks writable calendars and removes stale app-managed bin events for the selected address and year, plus stale holiday events that are still in progress or upcoming. Completed past events and events without this app's private metadata are left untouched. If a council schedule is empty, cleanup for that schedule is skipped. New or changed events are not automatically added; add those from the app.
 
-Use **Add all upcoming collections** or **Add all upcoming holidays** to add future dates to a writable calendar. Bin event names include each collection's colour and type (for example, **Green - General Waste**); existing app-managed events are renamed when their schedule is checked. Bin event colours are updated to match the first listed bin type. New collection events are colour-coded the same way. Google Calendar has no brown event colour, so brown bins use its closest available colour.
+Use **Add all upcoming collections** or **Add all upcoming holidays** to add future dates to a writable calendar. Bin event names include each collection's colour and type (for example, **Green - General Waste**); when a brown bin shares a date with another bin, the non-brown bin is listed first and determines the event colour. Existing app-managed events are renamed and recoloured when their schedule is checked. Google Calendar has no brown event colour, so brown bins use its closest available colour.
 
 ## Streamlit app
 
