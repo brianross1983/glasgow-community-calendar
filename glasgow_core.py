@@ -35,26 +35,9 @@ MONTH_NUMBERS = {
 }
 
 
-def lookup_addresses(query: str) -> list[dict]:
-    session = requests.Session()
-    session.headers.update({"User-Agent": "Mozilla/5.0 Glasgow-Bin-Calendar-App"})
-    response = session.get(SEARCH_URL, timeout=20)
-    response.raise_for_status()
-    soup = BeautifulSoup(response.text, "lxml")
-
-    payload = {field.get("name"): field.get("value", "") for field in soup.select("input[name]")}
-    payload["ctl00$Application$Addresses$Search"] = query
-    payload["ctl00$Application$Addresses$ImageButton.x"] = "10"
-    payload["ctl00$Application$Addresses$ImageButton.y"] = "10"
-
-    response = session.post(SEARCH_URL, data=payload, timeout=20)
-    response.raise_for_status()
-    soup = BeautifulSoup(response.text, "lxml")
-
+def _extract_addresses(soup: BeautifulSoup, page_targets: list[str]) -> list[dict]:
     addresses = []
-    for index, row in enumerate(soup.select("table tr")):
-        if index == 0:
-            continue
+    for row in soup.select("table tr"):
         link = row.find("a", href=lambda value: value and "Addresses$Select" in value)
         if not link:
             continue
@@ -64,18 +47,78 @@ def lookup_addresses(query: str) -> list[dict]:
         address_cells = row.find_all("td")
         address = address_cells[-1].get_text(" ", strip=True) if address_cells else ""
         if address:
-            addresses.append({"address": address, "event_target": target_match.group(1)})
+            addresses.append({
+                "address": address,
+                "event_target": target_match.group(1),
+                "page_targets": page_targets.copy(),
+            })
     return addresses
 
 
-def select_address(query: str, event_target: str) -> str:
+def _next_address_page(soup: BeautifulSoup, current_page: int) -> tuple[int, str] | None:
+    page_targets = []
+    for link in soup.select("a[href]"):
+        match = re.search(
+            r"__doPostBack\('([^']+\$Addresses\$Page(\d+))','[^']*'\)",
+            link.get("href", ""),
+        )
+        if match and int(match.group(2)) > current_page:
+            page_targets.append((int(match.group(2)), match.group(1)))
+    return min(page_targets) if page_targets else None
+
+
+def _form_payload(soup: BeautifulSoup) -> dict[str, str]:
+    payload = {}
+    for field in soup.select("input[name]"):
+        name = field.get("name")
+        if name:
+            payload[name] = field.get("value", "")
+    return payload
+
+
+def lookup_addresses(query: str) -> list[dict]:
     session = requests.Session()
     session.headers.update({"User-Agent": "Mozilla/5.0 Glasgow-Bin-Calendar-App"})
     response = session.get(SEARCH_URL, timeout=20)
     response.raise_for_status()
     soup = BeautifulSoup(response.text, "lxml")
 
-    payload = {field.get("name"): field.get("value", "") for field in soup.select("input[name]")}
+    payload = _form_payload(soup)
+    payload["ctl00$Application$Addresses$Search"] = query
+    payload["ctl00$Application$Addresses$ImageButton.x"] = "10"
+    payload["ctl00$Application$Addresses$ImageButton.y"] = "10"
+
+    response = session.post(SEARCH_URL, data=payload, timeout=20)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "lxml")
+
+    addresses = []
+    current_page = 1
+    page_targets = []
+    while True:
+        addresses.extend(_extract_addresses(soup, page_targets))
+        next_page = _next_address_page(soup, current_page)
+        if not next_page:
+            return addresses
+
+        current_page, page_target = next_page
+        page_targets.append(page_target)
+        payload = _form_payload(soup)
+        payload["__EVENTTARGET"] = page_target
+        payload["__EVENTARGUMENT"] = ""
+        response = session.post(SEARCH_URL, data=payload, timeout=20)
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, "lxml")
+
+
+def select_address(query: str, event_target: str, page_targets: list[str] | None = None) -> str:
+    session = requests.Session()
+    session.headers.update({"User-Agent": "Mozilla/5.0 Glasgow-Bin-Calendar-App"})
+    response = session.get(SEARCH_URL, timeout=20)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "lxml")
+
+    payload = _form_payload(soup)
     payload["ctl00$Application$Addresses$Search"] = query
     payload["ctl00$Application$Addresses$ImageButton.x"] = "10"
     payload["ctl00$Application$Addresses$ImageButton.y"] = "10"
@@ -83,7 +126,15 @@ def select_address(query: str, event_target: str) -> str:
     response.raise_for_status()
     soup = BeautifulSoup(response.text, "lxml")
 
-    payload = {field.get("name"): field.get("value", "") for field in soup.select("input[name]")}
+    for page_target in page_targets or []:
+        payload = _form_payload(soup)
+        payload["__EVENTTARGET"] = page_target
+        payload["__EVENTARGUMENT"] = ""
+        response = session.post(SEARCH_URL, data=payload, timeout=20)
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, "lxml")
+
+    payload = _form_payload(soup)
     payload["__EVENTTARGET"] = event_target
     payload["__EVENTARGUMENT"] = ""
     response = session.post(SEARCH_URL, data=payload, timeout=20)

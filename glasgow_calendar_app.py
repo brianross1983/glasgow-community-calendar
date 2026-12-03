@@ -11,6 +11,7 @@ from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
+from glasgow_core import lookup_addresses as _lookup_addresses, select_address as _select_address
 
 BASE = "https://onlineservices.glasgow.gov.uk/forms/refuseandrecyclingcalendar/"
 SEARCH_URL = urljoin(BASE, "AddressSearch.aspx")
@@ -44,60 +45,11 @@ MONTH_NUMBERS = {
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def lookup_addresses(query: str) -> list[dict]:
-    session = requests.Session()
-    session.headers.update({"User-Agent": "Mozilla/5.0 Glasgow-Bin-Calendar-App"})
-    response = session.get(SEARCH_URL, timeout=20)
-    response.raise_for_status()
-    soup = BeautifulSoup(response.text, "lxml")
-
-    payload = {field.get("name"): field.get("value", "") for field in soup.select("input[name]")}
-    payload["ctl00$Application$Addresses$Search"] = query
-    payload["ctl00$Application$Addresses$ImageButton.x"] = "10"
-    payload["ctl00$Application$Addresses$ImageButton.y"] = "10"
-
-    response = session.post(SEARCH_URL, data=payload, timeout=20)
-    response.raise_for_status()
-    soup = BeautifulSoup(response.text, "lxml")
-
-    addresses = []
-    for index, row in enumerate(soup.select("table tr")):
-        if index == 0:
-            continue
-        link = row.find("a", href=lambda value: value and "Addresses$Select" in value)
-        if not link:
-            continue
-        target_match = __import__("re").search(r"__doPostBack\('([^']+)','[^']*'\)", link.get("href", ""))
-        if not target_match:
-            continue
-        address_cells = row.find_all("td")
-        address = address_cells[-1].get_text(" ", strip=True) if address_cells else ""
-        if address:
-            addresses.append({"address": address, "event_target": target_match.group(1), "session": session})
-    return [{k: v for k, v in item.items() if k != "session"} for item in addresses]
+    return _lookup_addresses(query)
 
 
-def select_address(query: str, event_target: str) -> str:
-    session = requests.Session()
-    session.headers.update({"User-Agent": "Mozilla/5.0 Glasgow-Bin-Calendar-App"})
-    response = session.get(SEARCH_URL, timeout=20)
-    soup = BeautifulSoup(response.text, "lxml")
-    payload = {field.get("name"): field.get("value", "") for field in soup.select("input[name]")}
-    payload["ctl00$Application$Addresses$Search"] = query
-    payload["ctl00$Application$Addresses$ImageButton.x"] = "10"
-    payload["ctl00$Application$Addresses$ImageButton.y"] = "10"
-    response = session.post(SEARCH_URL, data=payload, timeout=20)
-    soup = BeautifulSoup(response.text, "lxml")
-
-    payload = {field.get("name"): field.get("value", "") for field in soup.select("input[name]")}
-    payload["__EVENTTARGET"] = event_target
-    payload["__EVENTARGUMENT"] = ""
-    response = session.post(SEARCH_URL, data=payload, timeout=20)
-    response.raise_for_status()
-
-    if "UPRN=" not in response.url:
-        raise RuntimeError("The address selection did not return a collection calendar.")
-    uprn = response.url.split("UPRN=", 1)[1].split("&", 1)[0]
-    return uprn
+def select_address(query: str, event_target: str, page_targets: list[str] | None = None) -> str:
+    return _select_address(query, event_target, page_targets)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -313,7 +265,11 @@ if addresses:
     if st.button("Show collection calendar", use_container_width=True):
         try:
             with st.spinner("Loading collection calendar…"):
-                uprn = select_address(st.session_state.query_used, selected["event_target"])
+                uprn = select_address(
+                    st.session_state.query_used,
+                    selected["event_target"],
+                    selected.get("page_targets"),
+                )
                 st.session_state.uprn = uprn
                 st.session_state.selected_address = chosen
         except (requests.RequestException, RuntimeError) as exc:
