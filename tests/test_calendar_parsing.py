@@ -27,9 +27,16 @@ for month in (
     "February", "March", "April", "May", "June", "July",
     "August", "September", "October", "November", "December",
 ):
+    collection_day = (
+        '<td class="calendar-day"><table><tr><td>15</td></tr>'
+        '<tr><td><img src="../Images/Bins/cal_Blue.png"></td></tr></table></td>'
+        if month == "December"
+        else ""
+    )
     PRINT_CALENDAR += (
         f'<table id="{month}_Calendar" class="Calendar">'
         f'<tr><td><table class="Calendar"><tr><td>{month}</td></tr></table></td></tr>'
+        f"<tr>{collection_day}</tr>"
         "</table>"
     )
 
@@ -54,7 +61,20 @@ class CalendarParsingTests(unittest.TestCase):
                     "date": date(2026, 1, 11),
                     "collections": "General Waste, Plastics, Cans & Cartons",
                 },
+                {
+                    "date": date(2026, 12, 15),
+                    "collections": "Paper, Card & Cardboard",
+                },
             ],
+        )
+
+    def test_colour_names_handles_bin_names_containing_commas(self):
+        self.assertEqual(
+            glasgow_core.colour_names(
+                "General Waste, Paper, Card & Cardboard, Plastics, Cans & Cartons"
+            ),
+            "Green General Waste, Blue Paper, Card & Cardboard, "
+            "Grey Plastics, Cans & Cartons",
         )
 
 
