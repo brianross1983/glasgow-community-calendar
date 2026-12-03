@@ -9,3 +9,8 @@ venv/
 
 # Local environment
 .env
+
+# Generated build output
+build/
+dist/
+*.spec

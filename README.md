@@ -1,16 +1,28 @@
 # Glasgow Community Calendar
 
-A Streamlit app that looks up Glasgow refuse and recycling collection dates and Glasgow school term holiday dates, and can add them to Google Calendar.
+A native Windows desktop app that looks up Glasgow refuse and recycling collection dates and Glasgow school term holiday dates, and can add them to Google Calendar.
 
-## Run locally
+## Windows desktop app
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe -m streamlit run glasgow_calendar_app.py
+.venv\Scripts\python.exe desktop_app.py
 ```
 
-Open <http://localhost:8501>.
+Google OAuth credentials are stored locally under `%LOCALAPPDATA%\GlasgowCommunityCalendar`. On first connection, choose the desktop OAuth JSON downloaded from Google Cloud Console.
+
+Build a standalone Windows executable:
+
+```powershell
+.venv\Scripts\python.exe -m PyInstaller --clean --noconfirm build_windows.spec
+```
+
+The executable is created in `dist\GlasgowCommunityCalendar.exe`.
+
+## Streamlit app
+
+The original Streamlit implementation remains available for hosted use.
 
 ## Google Calendar setup
 

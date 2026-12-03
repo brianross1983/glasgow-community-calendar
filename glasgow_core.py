@@ -1,0 +1,199 @@
+from datetime import date
+import re
+from urllib.parse import urljoin
+
+import pandas as pd
+import requests
+from bs4 import BeautifulSoup
+
+BASE = "https://onlineservices.glasgow.gov.uk/forms/refuseandrecyclingcalendar/"
+SEARCH_URL = urljoin(BASE, "AddressSearch.aspx")
+SCHOOL_TERM_URL = "https://www.glasgow.gov.uk/article/4276/School-Term-Dates"
+
+WASTE_TYPES = {
+    "cal_green.png": "General Waste",
+    "cal_blue.png": "Paper, Card & Cardboard",
+    "cal_grey.png": "Plastics, Cans & Cartons",
+    "cal_food.png": "Food Waste",
+    "cal_brown.png": "Organic Waste",
+    "cal_purple.png": "Glass",
+}
+WASTE_COLOURS = {
+    "General Waste": ("Green", "#34a853"),
+    "Paper, Card & Cardboard": ("Blue", "#4285f4"),
+    "Plastics, Cans & Cartons": ("Grey", "#9e9e9e"),
+    "Food Waste": ("Food-waste caddy", "#795548"),
+    "Organic Waste": ("Brown", "#795548"),
+    "Glass": ("Purple", "#673ab7"),
+}
+MONTH_NUMBERS = {
+    month.lower(): index
+    for index, month in enumerate(
+        ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+        start=1,
+    )
+}
+
+
+def lookup_addresses(query: str) -> list[dict]:
+    session = requests.Session()
+    session.headers.update({"User-Agent": "Mozilla/5.0 Glasgow-Bin-Calendar-App"})
+    response = session.get(SEARCH_URL, timeout=20)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "lxml")
+
+    payload = {field.get("name"): field.get("value", "") for field in soup.select("input[name]")}
+    payload["ctl00$Application$Addresses$Search"] = query
+    payload["ctl00$Application$Addresses$ImageButton.x"] = "10"
+    payload["ctl00$Application$Addresses$ImageButton.y"] = "10"
+
+    response = session.post(SEARCH_URL, data=payload, timeout=20)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "lxml")
+
+    addresses = []
+    for index, row in enumerate(soup.select("table tr")):
+        if index == 0:
+            continue
+        link = row.find("a", href=lambda value: value and "Addresses$Select" in value)
+        if not link:
+            continue
+        target_match = re.search(r"__doPostBack\('([^']+)','[^']*'\)", link.get("href", ""))
+        if not target_match:
+            continue
+        address_cells = row.find_all("td")
+        address = address_cells[-1].get_text(" ", strip=True) if address_cells else ""
+        if address:
+            addresses.append({"address": address, "event_target": target_match.group(1)})
+    return addresses
+
+
+def select_address(query: str, event_target: str) -> str:
+    session = requests.Session()
+    session.headers.update({"User-Agent": "Mozilla/5.0 Glasgow-Bin-Calendar-App"})
+    response = session.get(SEARCH_URL, timeout=20)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "lxml")
+
+    payload = {field.get("name"): field.get("value", "") for field in soup.select("input[name]")}
+    payload["ctl00$Application$Addresses$Search"] = query
+    payload["ctl00$Application$Addresses$ImageButton.x"] = "10"
+    payload["ctl00$Application$Addresses$ImageButton.y"] = "10"
+    response = session.post(SEARCH_URL, data=payload, timeout=20)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "lxml")
+
+    payload = {field.get("name"): field.get("value", "") for field in soup.select("input[name]")}
+    payload["__EVENTTARGET"] = event_target
+    payload["__EVENTARGUMENT"] = ""
+    response = session.post(SEARCH_URL, data=payload, timeout=20)
+    response.raise_for_status()
+
+    if "UPRN=" not in response.url:
+        raise RuntimeError("The address selection did not return a collection calendar.")
+    return response.url.split("UPRN=", 1)[1].split("&", 1)[0]
+
+
+def get_calendar(uprn: str, year: int) -> pd.DataFrame:
+    url = urljoin(BASE, f"PrintCalendar.aspx?UPRN={uprn}&Year={year}")
+    response = requests.get(url, timeout=20)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "lxml")
+
+    records = []
+    month_names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    for month_table in soup.select("table table"):
+        text = month_table.get_text(" ", strip=True)
+        month_name = next((name for name in month_names if text.startswith(name)), None)
+        if not month_name:
+            continue
+        month_number = pd.to_datetime(month_name + f" {year}", format="%B %Y").month
+        for row in month_table.find_all("tr"):
+            for cell in row.select("td.calendar-day"):
+                day_text = cell.find(string=lambda text: text and text.strip().isdigit())
+                if not day_text:
+                    continue
+                day = int(day_text.strip())
+                collection_types = []
+                for image in cell.select("img"):
+                    source = image.get("src", "")
+                    waste_name = WASTE_TYPES.get(source.rsplit("/", 1)[-1])
+                    if waste_name:
+                        collection_types.append(waste_name)
+                if collection_types:
+                    records.append({"date": date(year, month_number, day), "collections": ", ".join(collection_types)})
+    return pd.DataFrame(records).sort_values("date") if records else pd.DataFrame(columns=["date", "collections"])
+
+
+def colour_names(collection_names: str) -> str:
+    parts = [part.strip() for part in collection_names.split(",") if part.strip()]
+    return ", ".join(f"{WASTE_COLOURS.get(name, ('Unknown', '#757575'))[0]} {name}" for name in parts)
+
+
+def parse_school_date(text: str, fallback_year: int | None = None) -> date | None:
+    match = re.search(r"(\d{1,2})\s+([A-Za-z]+)(?:\s+(\d{4}))?", text)
+    if not match:
+        return None
+    day = int(match.group(1))
+    month = MONTH_NUMBERS.get(match.group(2).lower())
+    year = int(match.group(3)) if match.group(3) else fallback_year
+    if not month or not year:
+        return None
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def get_school_holidays() -> pd.DataFrame:
+    response = requests.get(SCHOOL_TERM_URL, timeout=20)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "lxml")
+
+    records = []
+    heading = None
+    month_heading = "School holiday"
+    for element in soup.find_all(["h2", "h3", "li"]):
+        if element.name == "h2" and element.get_text(" ", strip=True).startswith("School Term Dates"):
+            heading = element.get_text(" ", strip=True)
+            continue
+        if heading is None:
+            continue
+        if element.name == "h2":
+            break
+        if element.name == "h3":
+            month_heading = element.get_text(" ", strip=True)
+            continue
+        if element.name != "li":
+            continue
+
+        text = element.get_text(" ", strip=True)
+        lower = text.lower()
+        if not any(keyword in lower for keyword in ("holiday", "week", "break", "good friday", "easter monday", "weekend")):
+            continue
+
+        year_match = re.search(r"(20\d{2})", heading)
+        fallback_year = int(year_match.group(1)) if year_match else date.today().year
+        label_match = re.search(r"\(([^)]+)\)", text)
+        label = label_match.group(1).strip() if label_match else month_heading
+
+        explicit_range = re.search(
+            r"(\d{1,2}\s+[A-Za-z]+(?:\s+20\d{2})?)\s+(?:-|–|to)\s+(\d{1,2}\s+[A-Za-z]+(?:\s+20\d{2})?)",
+            text,
+        )
+        if explicit_range:
+            end = parse_school_date(explicit_range.group(2), fallback_year)
+            start = parse_school_date(explicit_range.group(1), end.year if end else fallback_year)
+        else:
+            dates = re.findall(r"\b\d{1,2}\s+[A-Za-z]+(?:\s+20\d{2})?\b", text)
+            start = parse_school_date(dates[0], fallback_year) if dates else None
+            end = parse_school_date(dates[-1], fallback_year) if len(dates) > 1 else start
+
+        if not start or not end:
+            continue
+        records.append({"start": start, "end": end, "title": label, "term": heading})
+
+    holidays = pd.DataFrame(records)
+    if holidays.empty:
+        return pd.DataFrame(columns=["start", "end", "title", "term"])
+    return holidays.sort_values(["start", "end"]).drop_duplicates(["start", "end", "title"])
