@@ -5,6 +5,7 @@ import pandas as pd
 
 from glasgow_calendar_sync import (
     add_bin_collection_events,
+    add_school_holiday_events,
     build_bin_collection_event,
     remove_stale_events,
 )
@@ -190,6 +191,66 @@ class CalendarSyncTests(unittest.TestCase):
         )
 
         self.assertEqual(event["colorId"], "8")
+
+    def test_bulk_adds_upcoming_holidays_and_skips_existing_app_events(self):
+        existing = holiday_event(
+            "holiday-existing",
+            "2027-01-04",
+            "2027-01-08",
+            "Winter break",
+        )
+        service = FakeService(
+            [],
+            {"primary": [
+                existing,
+                holiday_event("holiday-other-1", "2027-03-29", "2027-04-10", "Spring break"),
+                holiday_event("holiday-other-2", "2027-07-01", "2027-08-15", "Summer break"),
+            ]},
+        )
+        holidays = pd.DataFrame([
+            {
+                "start": date(2026, 10, 12),
+                "end": date(2026, 10, 20),
+                "title": "Autumn break",
+                "term": "2026/27",
+            },
+            {
+                "start": date(2027, 1, 4),
+                "end": date(2027, 1, 7),
+                "title": "Winter break",
+                "term": "2026/27",
+            },
+            {
+                "start": date(2027, 2, 15),
+                "end": date(2027, 2, 19),
+                "title": "February break",
+                "term": "2026/27",
+            },
+        ])
+
+        result = add_school_holiday_events(
+            service,
+            "primary",
+            holidays,
+            today=date(2026, 12, 3),
+        )
+
+        self.assertEqual(result.added, 1)
+        self.assertEqual(result.already_present, 1)
+        added_event = service.events().inserted[0][1]
+        self.assertEqual(added_event["summary"], "School holiday — February break")
+        self.assertEqual(added_event["start"]["date"], "2027-02-15")
+        self.assertEqual(added_event["end"]["date"], "2027-02-20")
+        self.assertIn("2", service.events().page_tokens)
+
+        retry = add_school_holiday_events(
+            service,
+            "primary",
+            holidays,
+            today=date(2026, 12, 3),
+        )
+        self.assertEqual(retry.added, 0)
+        self.assertEqual(retry.already_present, 2)
 
     def test_removes_only_stale_future_app_events_from_writable_calendars(self):
         calendars = [

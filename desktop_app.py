@@ -23,6 +23,7 @@ from glasgow_core import (
 )
 from glasgow_calendar_sync import (
     add_bin_collection_events,
+    add_school_holiday_events,
     build_bin_collection_event,
     remove_stale_events,
     schedule_fingerprint,
@@ -152,9 +153,12 @@ class MainWindow(QMainWindow):
         self.add_all_collections_button.clicked.connect(self.add_all_collections)
         self.add_holiday_button = QPushButton("Add selected holiday")
         self.add_holiday_button.clicked.connect(self.add_holiday)
+        self.add_all_holidays_button = QPushButton("Add all upcoming holidays")
+        self.add_all_holidays_button.clicked.connect(self.add_all_holidays)
         actions.addWidget(self.add_collection_button)
         actions.addWidget(self.add_all_collections_button)
         actions.addWidget(self.add_holiday_button)
+        actions.addWidget(self.add_all_holidays_button)
         layout.addLayout(actions)
 
         self.status = QTextEdit()
@@ -506,6 +510,44 @@ class MainWindow(QMainWindow):
                 webbrowser.open(created["htmlLink"])
         except Exception as exc:
             QMessageBox.critical(self, APP_NAME, f"Could not add the calendar event: {exc}")
+
+    def add_all_holidays(self):
+        if not hasattr(self, "holidays"):
+            QMessageBox.warning(self, APP_NAME, "Load the school holidays first.")
+            return
+        upcoming = self.holidays[self.holidays["end"] >= date.today()]
+        if upcoming.empty:
+            QMessageBox.information(self, APP_NAME, "No upcoming school holidays are available.")
+            return
+        calendar_id = self.writable_calendar()
+        if not calendar_id:
+            QMessageBox.warning(self, APP_NAME, "No writable Google calendar is available.")
+            return
+        confirmation = QMessageBox.question(
+            self,
+            APP_NAME,
+            f"Add all {len(upcoming)} upcoming school holidays to the selected Google Calendar?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirmation != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            result = add_school_holiday_events(self.service, calendar_id, upcoming)
+            message = (
+                f"Added {result.added} school holiday event(s); "
+                f"skipped {result.already_present} already in the calendar."
+            )
+            self.status_message(message)
+            QMessageBox.information(self, APP_NAME, message)
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                APP_NAME,
+                "Could not finish adding all school holidays. Some events may already have been added; "
+                f"retrying will skip existing app-managed events.\n\n{exc}",
+            )
 
 
 def main():
