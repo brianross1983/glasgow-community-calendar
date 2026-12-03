@@ -33,6 +33,18 @@ MONTH_NUMBERS = {
         start=1,
     )
 }
+MONTH_NAME_PATTERN = "|".join(sorted(MONTH_NUMBERS, key=len, reverse=True))
+SCHOOL_WEEKDAYS_PATTERN = re.compile(
+    r"\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b,?\s*",
+    re.IGNORECASE,
+)
+SCHOOL_DATE_RANGE_PATTERN = re.compile(
+    rf"\b(?P<start_day>\d{{1,2}})(?:\s+(?P<start_month>{MONTH_NAME_PATTERN}))?"
+    rf"(?:\s+(?P<start_year>20\d{{2}}))?\s*(?:-|–|\bto\b|\band\b)\s*"
+    rf"(?P<end_day>\d{{1,2}})(?:\s+(?P<end_month>{MONTH_NAME_PATTERN}))?"
+    rf"(?:\s+(?P<end_year>20\d{{2}}))?\b",
+    re.IGNORECASE,
+)
 
 
 def _extract_addresses(soup: BeautifulSoup, page_targets: list[str]) -> list[dict]:
@@ -238,6 +250,35 @@ def parse_school_date(text: str, fallback_year: int | None = None) -> date | Non
         return None
 
 
+def _parse_school_date_range(match: re.Match, fallback_year: int) -> tuple[date, date] | None:
+    start_month_text = match.group("start_month") or match.group("end_month")
+    end_month_text = match.group("end_month") or match.group("start_month")
+    if not start_month_text or not end_month_text:
+        return None
+
+    start_month = MONTH_NUMBERS[start_month_text.lower()]
+    end_month = MONTH_NUMBERS[end_month_text.lower()]
+    start_day = int(match.group("start_day"))
+    end_day = int(match.group("end_day"))
+    start_year_text = match.group("start_year")
+    end_year_text = match.group("end_year")
+    start_year = int(start_year_text) if start_year_text else None
+    end_year = int(end_year_text) if end_year_text else None
+
+    if start_year is None and end_year is None:
+        start_year = fallback_year
+        end_year = start_year + ((end_month, end_day) < (start_month, start_day))
+    elif start_year is None:
+        start_year = end_year - ((start_month, start_day) > (end_month, end_day))
+    elif end_year is None:
+        end_year = start_year + ((end_month, end_day) < (start_month, start_day))
+
+    try:
+        return date(start_year, start_month, start_day), date(end_year, end_month, end_day)
+    except ValueError:
+        return None
+
+
 def get_school_holidays() -> pd.DataFrame:
     response = requests.get(SCHOOL_TERM_URL, timeout=20)
     response.raise_for_status()
@@ -270,15 +311,13 @@ def get_school_holidays() -> pd.DataFrame:
         label_match = re.search(r"\(([^)]+)\)", text)
         label = label_match.group(1).strip() if label_match else month_heading
 
-        explicit_range = re.search(
-            r"(\d{1,2}\s+[A-Za-z]+(?:\s+20\d{2})?)\s+(?:-|–|to)\s+(\d{1,2}\s+[A-Za-z]+(?:\s+20\d{2})?)",
-            text,
-        )
+        date_text = SCHOOL_WEEKDAYS_PATTERN.sub("", text).replace(",", "")
+        explicit_range = SCHOOL_DATE_RANGE_PATTERN.search(date_text)
         if explicit_range:
-            end = parse_school_date(explicit_range.group(2), fallback_year)
-            start = parse_school_date(explicit_range.group(1), end.year if end else fallback_year)
+            parsed_range = _parse_school_date_range(explicit_range, fallback_year)
+            start, end = parsed_range if parsed_range else (None, None)
         else:
-            dates = re.findall(r"\b\d{1,2}\s+[A-Za-z]+(?:\s+20\d{2})?\b", text)
+            dates = re.findall(rf"\b\d{{1,2}}\s+(?:{MONTH_NAME_PATTERN})(?:\s+20\d{{2}})?\b", date_text, re.IGNORECASE)
             start = parse_school_date(dates[0], fallback_year) if dates else None
             end = parse_school_date(dates[-1], fallback_year) if len(dates) > 1 else start
 
