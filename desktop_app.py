@@ -181,6 +181,7 @@ class MainWindow(QMainWindow):
         self.status_message("Loading collection calendar…")
         self.run_worker(
             select_address, self.query_used, self.selected_address["event_target"],
+            self.selected_address.get("page_targets"),
             on_success=self.address_selected_ready,
             on_error=self.request_failed,
         )
