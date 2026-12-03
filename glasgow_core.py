@@ -153,11 +153,17 @@ def get_calendar(uprn: str, year: int) -> pd.DataFrame:
 
     records = []
     month_names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
-    for month_table in soup.select("table table"):
+    month_tables = soup.select("table[id$='_Calendar']")
+    if len(month_tables) != len(month_names):
+        raise RuntimeError("The council calendar did not contain all 12 months.")
+
+    parsed_months = set()
+    for month_table in month_tables:
         text = month_table.get_text(" ", strip=True)
         month_name = next((name for name in month_names if text.startswith(name)), None)
         if not month_name:
-            continue
+            raise RuntimeError("The council calendar contained a month with an unknown heading.")
+        parsed_months.add(month_name)
         month_number = pd.to_datetime(month_name + f" {year}", format="%B %Y").month
         for row in month_table.find_all("tr"):
             for cell in row.select("td.calendar-day"):
@@ -168,11 +174,16 @@ def get_calendar(uprn: str, year: int) -> pd.DataFrame:
                 collection_types = []
                 for image in cell.select("img"):
                     source = image.get("src", "")
-                    waste_name = WASTE_TYPES.get(source.rsplit("/", 1)[-1])
+                    image_name = source.rsplit("/", 1)[-1].lower()
+                    waste_name = WASTE_TYPES.get(image_name)
                     if waste_name:
                         collection_types.append(waste_name)
+                    elif image_name.startswith("cal_"):
+                        raise RuntimeError(f"The council calendar used an unknown collection icon: {image_name}")
                 if collection_types:
                     records.append({"date": date(year, month_number, day), "collections": ", ".join(collection_types)})
+    if parsed_months != set(month_names):
+        raise RuntimeError("The council calendar did not contain every month.")
     return pd.DataFrame(records).sort_values("date") if records else pd.DataFrame(columns=["date", "collections"])
 
 

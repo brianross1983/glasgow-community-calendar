@@ -20,6 +20,8 @@ Build a standalone Windows executable:
 
 The executable is created in `dist\GlasgowCommunityCalendar.exe`.
 
+When Google Calendar is connected, loading a schedule checks writable calendars and removes future app-managed events that no longer match the loaded council data. Bin cleanup is limited to the selected address and year; holiday cleanup uses the currently published holiday dates. Past events and events without this app's private metadata are left untouched. If a council schedule is empty, cleanup for that schedule is skipped. New or changed events are not automatically added; add those from the app.
+
 ## Streamlit app
 
 The original Streamlit implementation remains available for hosted use.

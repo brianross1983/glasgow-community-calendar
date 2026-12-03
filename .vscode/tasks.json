@@ -1,0 +1,26 @@
+ {
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build Windows app",
+      "detail": "Create dist\\GlasgowCommunityCalendar.exe with PyInstaller",
+      "type": "process",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "args": [
+        "-m",
+        "PyInstaller",
+        "--clean",
+        "--noconfirm",
+        "build_windows.spec"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    }
+  ]
+}
