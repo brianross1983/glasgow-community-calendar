@@ -268,6 +268,8 @@ class CalendarSyncTests(unittest.TestCase):
             holiday_event("holiday-removed", "2027-01-11", "2027-01-14", "Winter break"),
             holiday_event("holiday-changed-end", "2027-01-04", "2027-01-08", "Winter break"),
             holiday_event("holiday-past", "2026-10-12", "2026-10-20", "Autumn break"),
+            holiday_event("holiday-invalid-ongoing", "2026-04-05", "2027-04-17", "Spring Break"),
+            holiday_event("holiday-valid-ongoing", "2026-11-30", "2026-12-06", "Winter break"),
         ]
         service = FakeService(
             calendars,
@@ -280,6 +282,7 @@ class CalendarSyncTests(unittest.TestCase):
         ])
         holidays = pd.DataFrame([
             {"start": date(2027, 1, 4), "end": date(2027, 1, 6), "title": "Winter break"},
+            {"start": date(2026, 11, 30), "end": date(2026, 12, 5), "title": "Winter break"},
         ])
 
         summary = remove_stale_events(
@@ -292,7 +295,7 @@ class CalendarSyncTests(unittest.TestCase):
         )
 
         self.assertEqual(summary.deleted_bin_events, 2)
-        self.assertEqual(summary.deleted_holiday_events, 2)
+        self.assertEqual(summary.deleted_holiday_events, 3)
         self.assertEqual(
             set(service.events().deleted),
             {
@@ -300,12 +303,14 @@ class CalendarSyncTests(unittest.TestCase):
                 ("primary", "bin-changed-type"),
                 ("primary", "holiday-removed"),
                 ("primary", "holiday-changed-end"),
+                ("primary", "holiday-invalid-ongoing"),
             },
         )
         self.assertIn("bin-other-address", [event["id"] for event in service.events().events["primary"]])
         self.assertIn("bin-past", [event["id"] for event in service.events().events["primary"]])
         self.assertIn("bin-next-year", [event["id"] for event in service.events().events["primary"]])
         self.assertIn("holiday-past", [event["id"] for event in service.events().events["primary"]])
+        self.assertIn("holiday-valid-ongoing", [event["id"] for event in service.events().events["primary"]])
         self.assertEqual(len(service.events().events["read-only"]), 1)
         self.assertIn("1", service.calendarList().page_tokens)
         self.assertIn("2", service.events().page_tokens)
