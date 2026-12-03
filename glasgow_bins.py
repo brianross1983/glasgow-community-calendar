@@ -19,7 +19,12 @@ from glasgow_core import (
     lookup_addresses as _lookup_addresses,
     select_address as _select_address,
 )
-from glasgow_calendar_sync import remove_stale_events, schedule_fingerprint
+from glasgow_calendar_sync import (
+    add_bin_collection_events,
+    build_bin_collection_event,
+    remove_stale_events,
+    schedule_fingerprint,
+)
 
 BASE = "https://onlineservices.glasgow.gov.uk/forms/refuseandrecyclingcalendar/"
 SEARCH_URL = urljoin(BASE, "AddressSearch.aspx")
@@ -316,29 +321,46 @@ if st.session_state.get("uprn"):
                     selected_row = calendar[calendar["date"] == selected_date].iloc[0]
                     st.markdown(f"**Bins due:** {colour_names(selected_row['collections'])}")
 
-                    if st.button("Add selected date to Google Calendar", type="primary", use_container_width=True):
+                    add_selected_column, add_all_column = st.columns(2)
+                    with add_selected_column:
+                        add_selected = st.button(
+                            "Add selected date",
+                            type="primary",
+                            use_container_width=True,
+                        )
+                    with add_all_column:
+                        add_all = st.button("Add all upcoming collections", use_container_width=True)
+
+                    if add_selected or add_all:
                         if not calendar_id:
                             st.error("Choose a writable shared calendar first.")
+                        elif add_all:
+                            try:
+                                result = add_bin_collection_events(
+                                    service,
+                                    calendar_id,
+                                    future_dates,
+                                    str(st.session_state.uprn),
+                                    st.session_state.get("selected_address", "Selected address"),
+                                )
+                                st.success(
+                                    f"Added {result.added} collection event(s) to {calendar_label}; "
+                                    f"skipped {result.already_present} already there and updated "
+                                    f"{result.recolored} event colour(s)."
+                                )
+                            except Exception as exc:
+                                st.error(
+                                    "Could not finish adding all collection dates. Some events may already have "
+                                    f"been added; retrying will skip existing app-managed events. {exc}"
+                                )
                         else:
                             collections = selected_row["collections"]
-                            next_day = selected_date + timedelta(days=1)
-                            event = {
-                                "summary": f"Bin collection — {collections}",
-                                "description": (
-                                    f"Bins due: {colour_names(collections)}\n"
-                                    f"Address: {st.session_state.get('selected_address', 'Selected address')}"
-                                ),
-                                "start": {"date": selected_date.isoformat()},
-                                "end": {"date": next_day.isoformat()},
-                                "reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": 720}]},
-                                "extendedProperties": {
-                                    "private": {
-                                        "glasgowBinCollection": "true",
-                                        "collectionDate": selected_date.isoformat(),
-                                        "uprn": str(st.session_state.uprn),
-                                    }
-                                },
-                            }
+                            event = build_bin_collection_event(
+                                selected_date,
+                                collections,
+                                str(st.session_state.uprn),
+                                st.session_state.get("selected_address", "Selected address"),
+                            )
 
                             try:
                                 existing = service.events().list(

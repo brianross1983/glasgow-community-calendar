@@ -21,7 +21,12 @@ from glasgow_core import (
     SCHOOL_TERM_URL, colour_names, get_calendar, get_school_holidays,
     lookup_addresses, select_address,
 )
-from glasgow_calendar_sync import remove_stale_events, schedule_fingerprint
+from glasgow_calendar_sync import (
+    add_bin_collection_events,
+    build_bin_collection_event,
+    remove_stale_events,
+    schedule_fingerprint,
+)
 
 SCOPES = ["https://www.googleapis.com/auth/calendar"]
 APP_NAME = "Glasgow Community Calendar"
@@ -143,9 +148,12 @@ class MainWindow(QMainWindow):
         actions = QHBoxLayout()
         self.add_collection_button = QPushButton("Add selected collection")
         self.add_collection_button.clicked.connect(self.add_collection)
+        self.add_all_collections_button = QPushButton("Add all upcoming collections")
+        self.add_all_collections_button.clicked.connect(self.add_all_collections)
         self.add_holiday_button = QPushButton("Add selected holiday")
         self.add_holiday_button.clicked.connect(self.add_holiday)
         actions.addWidget(self.add_collection_button)
+        actions.addWidget(self.add_all_collections_button)
         actions.addWidget(self.add_holiday_button)
         layout.addLayout(actions)
 
@@ -390,18 +398,12 @@ class MainWindow(QMainWindow):
 
         selected_date = record["date"]
         collections = record["collections"]
-        event = {
-            "summary": f"Bin collection — {collections}",
-            "description": f"Bins due: {colour_names(collections)}\nAddress: {self.address_combo.currentText()}",
-            "start": {"date": selected_date.isoformat()},
-            "end": {"date": (selected_date + timedelta(days=1)).isoformat()},
-            "reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": 720}]},
-            "extendedProperties": {"private": {
-                "glasgowBinCollection": "true",
-                "collectionDate": selected_date.isoformat(),
-                "uprn": str(self.uprn),
-            }},
-        }
+        event = build_bin_collection_event(
+            selected_date,
+            collections,
+            str(self.uprn),
+            self.address_combo.currentText(),
+        )
         try:
             existing = self.service.events().list(
                 calendarId=calendar_id,
@@ -417,6 +419,51 @@ class MainWindow(QMainWindow):
                 webbrowser.open(created["htmlLink"])
         except Exception as exc:
             QMessageBox.critical(self, APP_NAME, f"Could not add the calendar event: {exc}")
+
+    def add_all_collections(self):
+        if self.calendar is None:
+            QMessageBox.warning(self, APP_NAME, "Load a collection calendar first.")
+            return
+        upcoming = self.calendar[self.calendar["date"] >= date.today()].sort_values("date")
+        if upcoming.empty:
+            QMessageBox.information(self, APP_NAME, "No upcoming collection dates are available.")
+            return
+        calendar_id = self.writable_calendar()
+        if not calendar_id:
+            QMessageBox.warning(self, APP_NAME, "No writable Google calendar is available.")
+            return
+        confirmation = QMessageBox.question(
+            self,
+            APP_NAME,
+            f"Add all {len(upcoming)} upcoming collection dates to the selected Google Calendar?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirmation != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            result = add_bin_collection_events(
+                self.service,
+                calendar_id,
+                upcoming,
+                str(self.uprn),
+                self.address_combo.currentText(),
+            )
+            message = (
+                f"Added {result.added} collection event(s); "
+                f"skipped {result.already_present} already in the calendar; "
+                f"updated colours on {result.recolored} existing event(s)."
+            )
+            self.status_message(message)
+            QMessageBox.information(self, APP_NAME, message)
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                APP_NAME,
+                "Could not finish adding all collection dates. Some events may already have been added; "
+                f"retrying will skip existing app-managed events.\n\n{exc}",
+            )
 
     def add_holiday(self):
         if not hasattr(self, "holidays"):

@@ -3,7 +3,11 @@ from datetime import date, timedelta
 
 import pandas as pd
 
-from glasgow_calendar_sync import remove_stale_events
+from glasgow_calendar_sync import (
+    add_bin_collection_events,
+    build_bin_collection_event,
+    remove_stale_events,
+)
 
 
 def bin_event(event_id, collection_date, uprn, summary):
@@ -66,6 +70,8 @@ class FakeEvents:
         self.events = events
         self.deleted = []
         self.page_tokens = []
+        self.inserted = []
+        self.patched = []
 
     def list(self, calendarId, privateExtendedProperty, pageToken=None, **kwargs):
         self.page_tokens.append(pageToken)
@@ -89,6 +95,20 @@ class FakeEvents:
         ]
         return FakeRequest({})
 
+    def insert(self, calendarId, body):
+        created = {"id": f"inserted-{len(self.inserted) + 1}", **body}
+        self.inserted.append((calendarId, created))
+        self.events.setdefault(calendarId, []).append(created)
+        return FakeRequest(created)
+
+    def patch(self, calendarId, eventId, body):
+        self.patched.append((calendarId, eventId, body))
+        for event in self.events.get(calendarId, []):
+            if event.get("id") == eventId:
+                event.update(body)
+                return FakeRequest(event)
+        raise AssertionError(f"Unknown event id: {eventId}")
+
 
 class FakeService:
     def __init__(self, calendars, events):
@@ -103,6 +123,74 @@ class FakeService:
 
 
 class CalendarSyncTests(unittest.TestCase):
+    def test_bulk_adds_future_events_skips_duplicates_and_applies_first_bin_color(self):
+        existing = bin_event(
+            "existing",
+            "2026-12-10",
+            "123",
+            "Bin collection — General Waste",
+        )
+        service = FakeService(
+            [],
+            {"primary": [
+                existing,
+                bin_event("existing-next-year-1", "2027-01-03", "123", "Bin collection — General Waste"),
+                bin_event("existing-next-year-2", "2027-01-10", "123", "Bin collection — General Waste"),
+            ]},
+        )
+        calendar = pd.DataFrame([
+            {"date": date(2026, 11, 26), "collections": "General Waste"},
+            {"date": date(2026, 12, 10), "collections": "General Waste"},
+            {
+                "date": date(2026, 12, 17),
+                "collections": "Plastics, Cans & Cartons, Paper, Card & Cardboard",
+            },
+            {"date": date(2026, 12, 24), "collections": "Paper, Card & Cardboard"},
+        ])
+
+        result = add_bin_collection_events(
+            service,
+            "primary",
+            calendar,
+            uprn="123",
+            address="214 Example Street",
+            today=date(2026, 12, 3),
+        )
+
+        self.assertEqual(result.added, 2)
+        self.assertEqual(result.already_present, 1)
+        self.assertEqual(result.recolored, 1)
+        self.assertEqual(existing["colorId"], "10")
+        inserted = [event for _, event in service.events().inserted]
+        self.assertEqual([event["colorId"] for event in inserted], ["8", "9"])
+        self.assertEqual(
+            [event["start"]["date"] for event in inserted],
+            ["2026-12-17", "2026-12-24"],
+        )
+        self.assertIn("2", service.events().page_tokens)
+
+        retry = add_bin_collection_events(
+            service,
+            "primary",
+            calendar,
+            uprn="123",
+            address="214 Example Street",
+            today=date(2026, 12, 3),
+        )
+        self.assertEqual(retry.added, 0)
+        self.assertEqual(retry.already_present, 3)
+        self.assertEqual(retry.recolored, 0)
+
+    def test_builds_bin_event_color_from_first_collection(self):
+        event = build_bin_collection_event(
+            date(2026, 12, 17),
+            "Plastics, Cans & Cartons, Paper, Card & Cardboard",
+            "123",
+            "214 Example Street",
+        )
+
+        self.assertEqual(event["colorId"], "8")
+
     def test_removes_only_stale_future_app_events_from_writable_calendars(self):
         calendars = [
             {"id": "primary", "accessRole": "owner"},
