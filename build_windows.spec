@@ -1,13 +1,20 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import os
+
 block_cipher = None
+datas = [("glasgow_core.py", ".")]
+
+publisher_oauth_config = os.path.join(SPECPATH, "client_secret.json")
+if os.path.isfile(publisher_oauth_config):
+    datas.append((publisher_oauth_config, "."))
 
 
 a = Analysis(
     ["desktop_app.py"],
     pathex=[],
     binaries=[],
-    datas=[("glasgow_core.py", ".")],
+    datas=datas,
     hiddenimports=["googleapiclient.discovery"],
     hookspath=[],
     hooksconfig={},

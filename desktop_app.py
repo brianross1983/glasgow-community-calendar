@@ -42,6 +42,21 @@ def client_config_path() -> str:
     return os.path.join(app_data_dir(), "client_secret.json")
 
 
+def publisher_client_config_path() -> str | None:
+    if getattr(sys, "frozen", False):
+        roots = [getattr(sys, "_MEIPASS", ""), os.path.dirname(sys.executable)]
+    else:
+        roots = [os.path.dirname(os.path.abspath(__file__))]
+
+    for root in roots:
+        if not root:
+            continue
+        path = os.path.join(root, "client_secret.json")
+        if os.path.isfile(path):
+            return path
+    return None
+
+
 class Worker(QThread):
     result = Signal(object)
     failed = Signal(str)
@@ -303,21 +318,28 @@ class MainWindow(QMainWindow):
                 pass
 
         config_path = client_config_path()
-        if not os.path.exists(config_path):
-            QMessageBox.information(
-                self,
-                "Google OAuth setup",
-                "Choose the Google OAuth desktop client JSON file downloaded from Google Cloud Console.",
-            )
-            config_path, _ = QFileDialog.getOpenFileName(self, "Choose OAuth client JSON", "", "JSON files (*.json)")
+        if not os.path.isfile(config_path):
+            config_path = publisher_client_config_path()
             if not config_path:
-                return
-            with open(config_path, "rb") as source:
-                payload = source.read()
-            with open(client_config_path(), "wb") as target:
-                target.write(payload)
+                QMessageBox.information(
+                    self,
+                    "Google OAuth setup",
+                    "This app has no publisher OAuth client configured yet. "
+                    "If you have your own Google OAuth desktop client JSON, select it next.",
+                )
+                selected_path, _ = QFileDialog.getOpenFileName(
+                    self, "Choose OAuth client JSON", "", "JSON files (*.json)"
+                )
+                if not selected_path:
+                    return
+                with open(selected_path, "rb") as source:
+                    payload = source.read()
+                config_path = client_config_path()
+                with open(config_path, "wb") as target:
+                    target.write(payload)
 
         try:
+            self.status_message("Opening your browser to connect to Google Calendar…")
             flow = InstalledAppFlow.from_client_secrets_file(config_path, SCOPES)
             credentials = flow.run_local_server(host="localhost", port=0, open_browser=True)
             with open(token_path(), "w", encoding="utf-8") as file:

@@ -10,7 +10,17 @@ python -m venv .venv
 .venv\Scripts\python.exe desktop_app.py
 ```
 
-Google OAuth credentials are stored locally under `%LOCALAPPDATA%\GlasgowCommunityCalendar`. On first connection, choose the desktop OAuth JSON downloaded from Google Cloud Console.
+Google Calendar requires you to approve access in your browser. The app stores your authorization locally under `%LOCALAPPDATA%\GlasgowCommunityCalendar`.
+
+For one-click setup for app users, the publisher can configure a shared OAuth client:
+
+1. In the publisher's Google Cloud project, enable the Google Calendar API and configure the OAuth consent screen, including the calendar scope. Add users as test users while the app is in Testing; complete Google's verification before general public distribution if required.
+2. Create an OAuth client with type **Desktop app**, download its JSON, and place it at the repository root as `client_secret.json`.
+3. Build the Windows app. The build bundles the client file automatically; users then press **Connect Google Calendar** and approve access in their browser without visiting Google Cloud Console.
+
+The client file is ignored by Git and must not be committed. Google sign-in and consent remain required.
+
+If a publisher client is not bundled, the app offers the existing option to select your own desktop OAuth JSON on first use. That client configuration is saved locally, so you normally do not need to select it again. Google sign-in and consent are still required either way.
 
 Build a standalone Windows executable:
 
@@ -26,7 +36,9 @@ When Google Calendar is connected, loading a schedule checks writable calendars 
 
 The original Streamlit implementation remains available for hosted use.
 
-## Google Calendar setup
+## Streamlit Google Calendar setup
+
+These steps apply only to the hosted Streamlit version. The native Windows app uses a desktop OAuth client as described above.
 
 1. In Google Cloud Console, enable the Google Calendar API and create an OAuth 2.0 web application credential.
 2. Add `http://localhost:8501/` as an authorised redirect URI for local use.
