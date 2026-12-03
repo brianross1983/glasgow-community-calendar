@@ -21,6 +21,7 @@ GOOGLE_EVENT_COLOR_IDS = {
 class SyncSummary:
     deleted_bin_events: int
     deleted_holiday_events: int
+    updated_bin_event_names: int
     checked_bin_events: bool
     checked_holiday_events: bool
 
@@ -30,6 +31,7 @@ class BinEventAddSummary:
     added: int
     already_present: int
     recolored: int
+    renamed: int
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,14 @@ def bin_event_color_id(collections: str) -> str | None:
     return GOOGLE_EVENT_COLOR_IDS.get(collection_types[0])
 
 
+def bin_event_summary(collections: str) -> str:
+    return f"Bin collection — {colour_names(collections)}"
+
+
+def _legacy_bin_event_summary(collections: str) -> str:
+    return f"Bin collection — {collections}"
+
+
 def build_bin_collection_event(
     collection_date: date,
     collections: str,
@@ -95,7 +105,7 @@ def build_bin_collection_event(
     address: str,
 ) -> dict[str, Any]:
     event = {
-        "summary": f"Bin collection — {collections}",
+        "summary": bin_event_summary(collections),
         "description": f"Bins due: {colour_names(collections)}\nAddress: {address}",
         "start": {"date": collection_date.isoformat()},
         "end": {"date": (collection_date + timedelta(days=1)).isoformat()},
@@ -141,6 +151,7 @@ def add_bin_collection_events(
     added = 0
     already_present = 0
     recolored = 0
+    renamed = 0
     for row in calendar.itertuples(index=False):
         collection_date = _as_date(row.date)
         if collection_date < today:
@@ -149,17 +160,29 @@ def add_bin_collection_events(
         existing_for_date = existing_by_date.get(collection_date_text, [])
         if existing_for_date:
             already_present += 1
-            color_id = bin_event_color_id(str(row.collections))
-            if color_id:
-                for event in existing_for_date:
-                    if event.get("colorId") == color_id or not event.get("id"):
-                        continue
+            collections = str(row.collections)
+            color_id = bin_event_color_id(collections)
+            expected_summary = bin_event_summary(collections)
+            for event in existing_for_date:
+                if not event.get("id"):
+                    continue
+                patch_body = {}
+                should_recolor = color_id is not None and event.get("colorId") != color_id
+                should_rename = event.get("summary") == _legacy_bin_event_summary(collections)
+                if should_recolor:
+                    patch_body["colorId"] = color_id
+                if should_rename:
+                    patch_body["summary"] = expected_summary
+                if patch_body:
                     service.events().patch(
                         calendarId=calendar_id,
                         eventId=event["id"],
-                        body={"colorId": color_id},
+                        body=patch_body,
                     ).execute()
-                    recolored += 1
+                    if should_recolor:
+                        recolored += 1
+                    if should_rename:
+                        renamed += 1
             continue
 
         created = service.events().insert(
@@ -178,6 +201,7 @@ def add_bin_collection_events(
         added=added,
         already_present=already_present,
         recolored=recolored,
+        renamed=renamed,
     )
 
 
@@ -291,6 +315,7 @@ def remove_stale_events(
     ]
 
     deletions = []
+    renames = []
     for calendar_id in writable_calendar_ids:
         if checked_bin_events:
             bin_events = _list_items(
@@ -316,14 +341,18 @@ def remove_stale_events(
                 expected_end = (collection_date + timedelta(days=1)).isoformat()
                 event_start = (event.get("start") or {}).get("date")
                 event_end = (event.get("end") or {}).get("date")
-                expected_summary = f"Bin collection — {collections}" if collections else None
+                expected_summary = bin_event_summary(collections) if collections else None
                 if (
                     collections is None
                     or event_start != expected_start
                     or event_end != expected_end
-                    or event.get("summary") != expected_summary
                 ):
                     if event.get("id"):
+                        deletions.append((calendar_id, event["id"], "bin"))
+                elif event.get("summary") != expected_summary:
+                    if event.get("id") and event.get("summary") == _legacy_bin_event_summary(collections):
+                        renames.append((calendar_id, event["id"], expected_summary))
+                    elif event.get("id"):
                         deletions.append((calendar_id, event["id"], "bin"))
 
         if checked_holiday_events:
@@ -363,6 +392,15 @@ def remove_stale_events(
                     if event.get("id"):
                         deletions.append((calendar_id, event["id"], "holiday"))
 
+    updated_bin_event_names = 0
+    for calendar_id, event_id, summary in renames:
+        service.events().patch(
+            calendarId=calendar_id,
+            eventId=event_id,
+            body={"summary": summary},
+        ).execute()
+        updated_bin_event_names += 1
+
     deleted_bin_events = 0
     deleted_holiday_events = 0
     for calendar_id, event_id, event_type in deletions:
@@ -375,6 +413,7 @@ def remove_stale_events(
     return SyncSummary(
         deleted_bin_events=deleted_bin_events,
         deleted_holiday_events=deleted_holiday_events,
+        updated_bin_event_names=updated_bin_event_names,
         checked_bin_events=checked_bin_events,
         checked_holiday_events=checked_holiday_events,
     )
