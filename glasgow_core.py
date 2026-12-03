@@ -188,7 +188,33 @@ def get_calendar(uprn: str, year: int) -> pd.DataFrame:
 
 
 def colour_names(collection_names: str) -> str:
-    parts = [part.strip() for part in collection_names.split(",") if part.strip()]
+    names_by_length = sorted(WASTE_COLOURS, key=len, reverse=True)
+    remaining = collection_names.strip()
+    parts = []
+    while remaining:
+        matched_name = next(
+            (
+                name
+                for name in names_by_length
+                if remaining == name or remaining.startswith(f"{name}, ")
+            ),
+            None,
+        )
+        if matched_name:
+            parts.append(matched_name)
+            remaining = remaining[len(matched_name):]
+            if remaining.startswith(", "):
+                remaining = remaining[2:]
+            elif remaining:
+                parts.append(remaining.strip())
+                break
+            continue
+
+        part, separator, remaining = remaining.partition(", ")
+        if part.strip():
+            parts.append(part.strip())
+        if not separator:
+            break
     return ", ".join(f"{WASTE_COLOURS.get(name, ('Unknown', '#757575'))[0]} {name}" for name in parts)
 
 

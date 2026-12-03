@@ -14,6 +14,7 @@ from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from glasgow_core import (
+    colour_names,
     get_calendar as _get_calendar,
     lookup_addresses as _lookup_addresses,
     select_address as _select_address,
@@ -30,15 +31,6 @@ WASTE_TYPES = {
     "cal_brown.png": "Organic Waste",
     "cal_purple.png": "Glass",
 }
-WASTE_COLOURS = {
-    "General Waste": ("Green", "#34a853"),
-    "Paper, Card & Cardboard": ("Blue", "#4285f4"),
-    "Plastics, Cans & Cartons": ("Grey", "#9e9e9e"),
-    "Food Waste": ("Food-waste caddy", "#795548"),
-    "Organic Waste": ("Brown", "#795548"),
-    "Glass": ("Purple", "#673ab7"),
-}
-
 SCOPES = ["https://www.googleapis.com/auth/calendar"]
 
 SCHOOL_TERM_URL = "https://www.glasgow.gov.uk/article/4276/School-Term-Dates"
@@ -62,11 +54,6 @@ def select_address(query: str, event_target: str, page_targets: list[str] | None
 @st.cache_data(ttl=3600, show_spinner=False)
 def get_calendar(uprn: str, year: int) -> pd.DataFrame:
     return _get_calendar(uprn, year)
-
-
-def colour_names(collection_names: str) -> str:
-    parts = [part.strip() for part in collection_names.split(",") if part.strip()]
-    return ", ".join(f"{WASTE_COLOURS.get(name, ('Unknown', '#757575'))[0]} {name}" for name in parts)
 
 
 def get_google_flow() -> Flow:
